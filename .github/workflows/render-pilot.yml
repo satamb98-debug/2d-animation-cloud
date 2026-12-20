@@ -26,26 +26,55 @@ jobs:
         with:
           node-version: 20
 
-      - name: Download Clawd Video engine
+      - name: Download Clawd Video
         run: |
           git clone --depth 1 https://github.com/aadil6971/clawd-video.git "$RUNNER_TEMP/clawd-video"
 
-      - name: Create example animation
+      - name: Create demo project
         run: |
           bash "$RUNNER_TEMP/clawd-video/skills/clawd-video/scripts/new_project.sh" "$RUNNER_TEMP/pilot" --example clawd-desk
+
+      - name: Configure Chrome for GitHub Actions
+        working-directory: ${{ runner.temp }}/pilot
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("render.mjs")
+          s = p.read_text()
+
+          old = "process.platform === 'darwin' ? ['--use-angle=metal', '--ignore-gpu-blocklist'] : ['--ignore-gpu-blocklist', '--enable-unsafe-swiftshader']"
+
+          new = "process.platform === 'darwin' ? ['--use-angle=metal', '--ignore-gpu-blocklist'] : ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader']"
+
+          if old not in s:
+              raise SystemExit("ERROR: Chrome configuration not found. Renderer source may have changed.")
+
+          p.write_text(s.replace(old, new, 1))
+          print("Chrome configuration updated successfully.")
+          PY
 
       - name: Render MP4
         working-directory: ${{ runner.temp }}/pilot
         run: |
           node render.mjs
+
           mkdir -p "$GITHUB_WORKSPACE/delivery"
-          find out -maxdepth 1 -type f -name "*.mp4" -exec cp {} "$GITHUB_WORKSPACE/delivery/" \;
+
+          find out -maxdepth 1 -type f -name "*.mp4" \
+            -exec cp {} "$GITHUB_WORKSPACE/delivery/" \;
+
           test -n "$(find "$GITHUB_WORKSPACE/delivery" -name '*.mp4' -print -quit)"
+
           for f in "$GITHUB_WORKSPACE"/delivery/*.mp4; do
-            ffprobe -v error -show_entries format=duration -show_entries stream=codec_type,width,height,r_frame_rate -of json "$f"
+            echo "Checking video: $f"
+            ffprobe -v error \
+              -show_entries format=duration \
+              -show_entries stream=codec_type,width,height,r_frame_rate \
+              -of json "$f"
           done
 
-      - name: Upload MP4
+      - name: Upload MP4 Artifact
         uses: actions/upload-artifact@v4
         with:
           name: clawd-video-pilot
